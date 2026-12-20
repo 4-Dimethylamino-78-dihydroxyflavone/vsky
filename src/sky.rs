@@ -130,10 +130,12 @@ pub struct Segmenter {
 impl Segmenter {
     /// `auto` tries CUDA then CPU, each rung hard-failed so the reported device
     /// is the one actually running (ort's default is a silent CPU fallback).
-    /// DirectML is opt-in, as in vfold, until verified on these exports.
-    pub fn new(model: &Path, pref: &str) -> Result<Self, String> {
+    /// DirectML is opt-in, as in vfold. `cuda` is false when the library loaded
+    /// is not one to try CUDA with.
+    pub fn new(model: &Path, pref: &str, cuda: bool) -> Result<Self, String> {
         let ladder: &[Device] = match pref {
-            "auto" => &[Device::Cuda, Device::Cpu],
+            "auto" if cuda => &[Device::Cuda, Device::Cpu],
+            "auto" => &[Device::Cpu],
             "cuda" => &[Device::Cuda],
             "dml" | "directml" => &[Device::DirectMl],
             "cpu" => &[Device::Cpu],
@@ -204,6 +206,10 @@ fn session(model: &Path, dev: Device) -> Result<Session, String> {
     let mut b = Session::builder()
         .map_err(|e| e.to_string())?
         .with_optimization_level(GraphOptimizationLevel::Level3)
+        .map_err(|e| e.to_string())?
+        // Idle threads sleep. Microsoft's build has them spin by default, which is
+        // slower on a machine with other work.
+        .with_intra_op_spinning(false)
         .map_err(|e| e.to_string())?;
     b = match dev {
         Device::Cuda => b

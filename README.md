@@ -106,7 +106,9 @@ evidence, so at worst it equals the plain vote. The rule itself is `is_sky()` in
 | kind | 150-class ADE20K, sky = class 2 | U2-Net, binary sky, 320² |
 | building set, CPU | 0.5 s/frame | 0.65 s/frame |
 
-Both live in `%USERPROFILE%\.cache\vsky\`. The output layout is detected (1
+They are looked for in `model\` beside the executable, then in
+`%USERPROFILE%\.cache\vsky\`. The default one is downloaded when it is in neither,
+the alternative is not. The output layout is detected (1
 channel = probability, 150 = ADE20K logits) and anything else is refused,
 because a Cityscapes model's channel 2 is "building".
 
@@ -120,9 +122,38 @@ found sky only in the 12 doorway/window views and masked just the sky. skyseg
 outdoors, at the price of smearing sky over twig tips.
 
 Device: `--device auto` tries CUDA then CPU, each rung hard-failed so the
-printed device is the real one. DirectML is opt-in (`--device dml`) until
-verified. Keep the `onnxruntime_providers_*.dll` and `DirectML.dll` beside
-`vsky.exe`; they are the same rc.12 builds vfold ships.
+printed device is the real one. CUDA is tried where an NVIDIA driver, CUDA 12 and
+cuDNN 9 are found, on PATH or beside `vsky.exe`; a line says which of their
+libraries are missing. DirectML is opt-in (`--device dml`); on 20 photos its
+masks were the same as the CPU's.
+
+## What it downloads
+
+On Windows `vsky.exe` can be copied alone to any x64 machine and run. What it
+needs and does not find it downloads once, from where its makers publish it,
+checked against a pinned SHA-256, into `model\` and `runtime\` beside the
+executable (or `.cache\vsky` and `.cache\v-tools` under `%USERPROFILE%` where that
+folder cannot be written to). What the machine already has in that cache is used
+from there.
+
+| what | size | when | terms |
+|---|---|---|---|
+| `segformer-b0-ade.onnx` | 15 MB | unless `--model` names another | NVIDIA, non-commercial |
+| ONNX Runtime 1.24.4 | 13 MB | Windows, on the CPU | MIT |
+| ONNX Runtime 1.24.4 for CUDA 12 | 207 MB | Windows, where CUDA can be used | MIT |
+| ONNX Runtime 1.24.4 for DirectML | 25 MB | Windows, `--device dml` | MIT |
+
+For a machine with no network, run `vsky --fetch` and copy its whole folder.
+`--fetch` brings all that `--device` needs on this machine into `model\` and
+`runtime\` beside the executable, also what is already in the cache, and stops.
+A folder that has only been run need not be complete. `--fetch` says so when it is
+not, because the folder cannot be written to or `--model` names a file elsewhere.
+Use the same `--device` on the other machine.
+
+`--no-fetch` or `V_NO_FETCH=1` turns downloading off; what is missing is then an error that
+says what to put where. `V_FETCH_FROM` names a folder, or the address of one,
+that holds the files under their own names. CUDA and cuDNN themselves are not
+downloaded. `--strip` needs none of this.
 
 ## Wiring into reconstruct.bat (not applied)
 

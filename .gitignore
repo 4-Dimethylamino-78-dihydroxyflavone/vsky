@@ -1,2 +1,4 @@
 /target
+/model
+/runtime
 *.onnx

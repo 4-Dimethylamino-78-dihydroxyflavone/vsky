@@ -10,6 +10,9 @@
 //! Delete the binary and the pipeline is unchanged.
 
 mod cull;
+mod fetch;
+mod parts;
+mod sha256;
 mod sky;
 
 use rayon::prelude::*;
@@ -23,6 +26,7 @@ vsky - mask the sky out of an image set, and cull it from a dvlt reconstruction
 USAGE:
     vsky <IMAGE_DIR | list.txt> [OPTIONS]
     vsky --strip <DVLT_OUT>
+    vsky --fetch [--device <D>]
 
 Writes one mask per image at full resolution, white = keep, black = sky, named
 <stem>.png. Frame order and orientation follow dvlt.exe: a folder is sorted by
@@ -43,12 +47,33 @@ OPTIONS:
                          ADE20K knows 'ceiling': no false sky indoors
                          A bare file name is looked up like the default.
                          [default: segformer-b0-ade.onnx in <exe dir>/model/,
-                          else ~/.cache/vsky/]
+                          else ~/.cache/vsky/, else downloaded]
         --device <D>     auto | cuda | dml | cpu                [default: auto]
+                         auto: CUDA where CUDA 12 and cuDNN 9 are, else the CPU
         --thresh <F>     sky probability cut                      [default: 0.5]
         --grow <PX>      widen the sky by PX source pixels          [default: 0]
         --json <PATH>    write diagnostics JSON
+        --fetch          bring all that --device needs beside vsky.exe, also what
+                         is already in the cache, and stop
+        --no-fetch       never download (V_NO_FETCH=1 does the same)
+
+What a run needs and does not find is downloaded once, into model/ and runtime/
+beside the executable, or ~/.cache/vsky and ~/.cache/v-tools where that folder
+cannot be written to: the sky model (15 MB, NVIDIA licence, non-commercial) and,
+on Windows, ONNX Runtime (MIT; 13 MB, for CUDA 207 MB, for DirectML 25 MB).
+V_FETCH_FROM=<folder or address> takes the files from there instead.
+For a machine with no network: vsky --fetch, then copy its whole folder.
 ";
+
+/// The default model.
+const MODEL: fetch::Item = fetch::Item {
+    what: "the sky model (SegFormer-B0)",
+    name: "segformer-b0-ade.onnx",
+    url: "https://huggingface.co/Xenova/segformer-b0-finetuned-ade-512-512/resolve/d3e5499fa8701ff0453ca940a8dfeae39b2f1504/onnx/model.onnx",
+    bytes: 15_335_446,
+    sha256: "3e5c18a4be395f16646438d54c42377ddc202edfa33d5eced0c9506de75c44c2",
+    licence: "NVIDIA Source Code License for SegFormer: non-commercial use only",
+};
 
 /// Frames decoded at once; bounds memory on large sets.
 const CHUNK: usize = 16;
@@ -58,13 +83,15 @@ struct Args {
     masks: Option<PathBuf>,
     cull: Option<PathBuf>,
     size: u32,
-    model: PathBuf,
+    /// None: the default one, downloaded when it is nowhere.
+    model: Option<PathBuf>,
     device: String,
     thresh: f32,
     grow: u32,
     json: Option<PathBuf>,
     key: Option<PathBuf>,
     strip: Option<PathBuf>,
+    fetch: bool,
 }
 
 fn main() {
@@ -76,6 +103,11 @@ fn main() {
 
 fn run() -> Result<(), String> {
     let a = parse_args()?;
+    if a.fetch {
+        let (model, _) = bring(&a, true)?;
+        eprintln!("[vsky] {}", parts::fetched(&model));
+        return Ok(());
+    }
     if let Some(dir) = &a.strip {
         let t = Instant::now();
         let s = cull::strip(dir)?;
@@ -96,6 +128,7 @@ fn run() -> Result<(), String> {
             return Err(format!("{} and {} would write the same mask", prev.display(), p.display()));
         }
     }
+    let (model, cuda) = bring(&a, false)?;
     let masks_dir = a.masks.clone().unwrap_or_else(|| sibling(&a.input, "_masks"));
     std::fs::create_dir_all(&masks_dir).map_err(|e| format!("{}: {e}", masks_dir.display()))?;
     if let Some(k) = &a.key {
@@ -108,8 +141,8 @@ fn run() -> Result<(), String> {
     };
 
     let t = Instant::now();
-    let mut seg = sky::Segmenter::new(&a.model, &a.device)?;
-    eprintln!("[vsky] {} images  device {}  model {}", images.len(), seg.device, a.model.display());
+    let mut seg = sky::Segmenter::new(&model, &a.device, cuda)?;
+    eprintln!("[vsky] {} images  device {}  model {}", images.len(), seg.device, model.display());
     let mut masks = Vec::with_capacity(images.len());
     for chunk in images.chunks(CHUNK) {
         let dec = chunk.par_iter().map(|p| sky::decode(p)).collect::<Result<Vec<_>, _>>()?;
@@ -196,7 +229,7 @@ fn run() -> Result<(), String> {
              \"thresh\": {},\n  \"grow\": {},\n  \"images\": [\n{}\n  ],\n  \"cull\": {}\n}}\n",
             js(&a.input),
             js(&masks_dir),
-            js(&a.model),
+            js(&model),
             seg.device,
             a.thresh,
             a.grow,
@@ -214,13 +247,14 @@ fn parse_args() -> Result<Args, String> {
         masks: None,
         cull: None,
         size: 504,
-        model: model_path("segformer-b0-ade.onnx"),
+        model: None,
         device: "auto".into(),
         thresh: 0.5,
         grow: 0,
         json: None,
         key: None,
         strip: None,
+        fetch: false,
     };
     let mut input = None;
     let mut it = std::env::args().skip(1);
@@ -236,25 +270,46 @@ fn parse_args() -> Result<Args, String> {
             "--key" => a.key = Some(val()?.into()),
             "--strip" => a.strip = Some(val()?.into()),
             "--size" => a.size = num(&arg, val()?)?,
-            "--model" => a.model = val()?.into(),
-            "--device" => a.device = val()?,
+            "--model" => a.model = Some(val()?.into()),
+            "--device" => a.device = parts::device(val()?)?,
             "--thresh" => a.thresh = num(&arg, val()?)?,
             "--grow" => a.grow = num(&arg, val()?)?,
             "--json" => a.json = Some(val()?.into()),
+            "--fetch" => a.fetch = true,
+            "--no-fetch" => fetch::turn_off(),
             s if s.starts_with('-') => return Err(format!("unknown option {s}\n\n{USAGE}")),
             _ if input.is_none() => input = Some(PathBuf::from(&arg)),
             _ => return Err(format!("unexpected argument {arg}")),
         }
     }
-    if a.model.parent().is_some_and(|p| p.as_os_str().is_empty()) {
-        a.model = model_path(&a.model.to_string_lossy());
+    if let Some(m) = &mut a.model {
+        if m.parent().is_some_and(|p| p.as_os_str().is_empty()) {
+            *m = model_path(&m.to_string_lossy());
+        }
     }
     match input {
         Some(i) => a.input = i,
-        None if a.strip.is_some() => {}
+        None if a.strip.is_some() || a.fetch => {}
         None => return Err(USAGE.to_string()),
     }
     Ok(a)
+}
+
+/// The model and the library that runs it, loaded; downloaded when they are
+/// nowhere. Also whether CUDA is worth trying. A model named with --model is
+/// used or refused, never downloaded.
+fn bring(a: &Args, asked_for: bool) -> Result<(PathBuf, bool), String> {
+    if let Some(m) = a.model.as_ref().filter(|m| !m.is_file()) {
+        return Err(format!("--model {}: no such file", m.display()));
+    }
+    // Before the model: it says what --device cuda lacks, and then nothing is downloaded.
+    let onnx = parts::onnx(&a.device, asked_for)?;
+    let model = match &a.model {
+        Some(m) => m.clone(),
+        None => parts::model(&[MODEL], asked_for)?.join(MODEL.name),
+    };
+    onnx.start()?;
+    Ok((model, onnx.cuda))
 }
 
 /// `<exe dir>\model\<name>` when present (a self-contained install), else the

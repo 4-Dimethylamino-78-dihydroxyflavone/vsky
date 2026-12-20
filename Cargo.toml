@@ -1,6 +1,6 @@
 [package]
 name = "vsky"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2021"
 description = "Mask the sky out of an image set and cull sky points from a dvlt reconstruction"
 
@@ -14,10 +14,11 @@ rayon = "1.12.0"
 # SIMD JPEG encode for --key output.
 jpeg-encoder = { version = "0.7.1", features = ["simd"] }
 
-# ONNX Runtime, same release as vfold so the two can share provider DLLs.
-# DirectML exists only on Windows; CUDA builds have no macOS binaries.
+# ONNX Runtime, same release as vfold so the two share one download. On Windows
+# it is loaded while running, not linked: src/parts.rs says why. CUDA builds
+# have no macOS binaries.
 [target.'cfg(windows)'.dependencies]
-ort = { version = "=2.0.0-rc.12", features = ["cuda", "directml"] }
+ort = { version = "=2.0.0-rc.12", default-features = false, features = ["std", "api-24", "load-dynamic"] }
 [target.'cfg(target_os = "linux")'.dependencies]
 ort = { version = "=2.0.0-rc.12", features = ["cuda"] }
 [target.'cfg(not(any(windows, target_os = "linux")))'.dependencies]
