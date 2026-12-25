@@ -57,9 +57,9 @@ OPTIONS:
                          is already in the cache, and stop
         --no-fetch       never download (V_NO_FETCH=1 does the same)
 
-What a run needs and does not find is downloaded once, into model/ and runtime/
-beside the executable, or ~/.cache/vsky and ~/.cache/v-tools where that folder
-cannot be written to: the sky model (15 MB, NVIDIA licence, non-commercial) and,
+What a run needs and does not find is downloaded once, into ~/.cache/vsky and
+~/.cache/v-tools, which every copy of vsky and vfold looks in, or beside the
+executable where that cannot be written to: the sky model (15 MB, NVIDIA licence, non-commercial) and,
 on Windows, ONNX Runtime (MIT; 13 MB, for CUDA 207 MB, for DirectML 25 MB).
 V_FETCH_FROM=<folder or address> takes the files from there instead.
 For a machine with no network: vsky --fetch, then copy its whole folder.

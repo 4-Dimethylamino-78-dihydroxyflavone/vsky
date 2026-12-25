@@ -131,10 +131,10 @@ masks were the same as the CPU's.
 
 On Windows `vsky.exe` can be copied alone to any x64 machine and run. What it
 needs and does not find it downloads once, from where its makers publish it,
-checked against a pinned SHA-256, into `model\` and `runtime\` beside the
-executable (or `.cache\vsky` and `.cache\v-tools` under `%USERPROFILE%` where that
-folder cannot be written to). What the machine already has in that cache is used
-from there.
+checked against a pinned SHA-256, into `.cache\vsky` and `.cache\v-tools` under
+`%USERPROFILE%` (or `model\` and `runtime\` beside the executable where that cannot
+be written to). Every copy of vsky and vfold looks there, so a second copy
+downloads nothing again. What is beside the executable is used first.
 
 | what | size | when | terms |
 |---|---|---|---|
